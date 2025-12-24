@@ -4,11 +4,23 @@ import { YoutubeTranscript } from "youtube-transcript";
 import OpenAI from "openai";
 
 const app = express();
-app.use(cors());
+
+// ✅ CORS (damit dein Frontend von überall posten darf)
+app.use(
+  cors({
+    origin: "*",
+    methods: ["GET", "POST", "OPTIONS"],
+    allowedHeaders: ["Content-Type", "Authorization"],
+  })
+);
+
+// ✅ Preflight Requests erlauben
+app.options("*", cors());
+
 app.use(express.json());
 
 const openai = new OpenAI({
-  apiKey: process.env.OPENAI_API_KEY
+  apiKey: process.env.OPENAI_API_KEY,
 });
 
 function extractVideoId(url) {
@@ -25,13 +37,19 @@ function extractVideoId(url) {
 app.post("/api/explain", async (req, res) => {
   try {
     const { url } = req.body;
+
+    if (!url || typeof url !== "string") {
+      return res.status(400).json({ error: "Bitte sende { url: '...' }" });
+    }
+
     const id = extractVideoId(url);
     if (!id) {
       return res.status(400).json({ error: "Ungültiger YouTube-Link" });
     }
 
+    // ✅ Transcript holen
     const transcriptArr = await YoutubeTranscript.fetchTranscript(id);
-    const transcript = transcriptArr.map(x => x.text).join(" ");
+    const transcript = transcriptArr.map((x) => x.text).join(" ");
 
     const prompt = `
 Erkläre dieses Video in sehr einfachen Worten.
@@ -49,22 +67,30 @@ ${transcript}
       model: "gpt-4.1-mini",
       messages: [
         { role: "system", content: "Du erklärst sehr einfach und klar." },
-        { role: "user", content: prompt }
+        { role: "user", content: prompt },
       ],
-      temperature: 0.4
+      temperature: 0.4,
     });
 
-    res.json({
+    return res.json({
       videoId: id,
-      explanation: response.choices[0].message.content
+      explanation: response.choices?.[0]?.message?.content || "Keine Antwort erhalten.",
     });
   } catch (err) {
-    res.status(500).json({ error: "Fehler beim Erklären des Videos." });
+    console.error("ERROR /api/explain:", err?.message || err);
+    return res.status(500).json({
+      error: "Fehler beim Erklären des Videos.",
+    });
   }
 });
 
+// ✅ Healthcheck / Startseite
 app.get("/", (req, res) => {
   res.send("API läuft ✅");
 });
 
-app.listen(process.env.PORT || 3000);
+// ✅ Render braucht PORT
+const PORT = process.env.PORT || 3000;
+app.listen(PORT, () => {
+  console.log("Server running on port", PORT);
+});
